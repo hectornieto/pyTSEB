@@ -34,6 +34,8 @@ REL_DIFF = 0.001
 N_ITERATIONS = 100
 CANOPY_LAYERS = 10
 
+LEUNING=0
+MEDLYN=1
 
 def gpp_leaf_no_gs(t_a_k,
                    vpd,
@@ -47,9 +49,9 @@ def gpp_leaf_no_gs(t_a_k,
                    c_rd=None,
                    c_vcx=None,
                    c_jx=None,
-                   g0p=G0P,
-                   a_1=A_GS,
-                   d_0=D_0_GS,
+                   gs_model=LEUNING,
+                   gs_kw={
+                       "g0p": G0P, "a_1": A_GS, "d_0": D_0_GS},
                    fw=1):
     """Model of photosynthesis Dewar+Farquhar.
     The function evaluates assimilation and conductance limited by temperature
@@ -96,12 +98,12 @@ def gpp_leaf_no_gs(t_a_k,
         Reference value at 25ªC  and activation energy (J mol–1) for
         maximum rate of electron transport at saturating irradiance (micromol m-2 s-1)
         Default (18.88, 35350 J mol-1) after [DiazEspejo2006]_ for olives
-    g0p : float
-        Conductance at night (mmol/m2 s)
-    a_1 : float
-        Conversion factor gs [Leuning1995]_ model
-    d_0 : float
-        Stomata sensitivity parameter to VPD (mb) [Leuning1995]_ model
+    gs_model : int
+        Stomatal conductance model to use: 1: LEUNING; 2: MEDLYN
+    gs_kw : dict
+        Stomatal conductance parameters.
+        if gs_model ==  LEUNING: gs_kw={"g0p" , "a_1", "d_0"}
+        elif gs_model ==  MEDLYN: gs_kw={"g0p" , "g_1"}
     oi : float or array_like, optional
         intercellular O2 mol fraction, default 210 micromol mol-1
 
@@ -143,9 +145,11 @@ def gpp_leaf_no_gs(t_a_k,
         Plant, Cell & Environment, 25(9), pp.1167-1179.
         https://doi.org/10.1046/j.1365-3040.2002.00891.
     """
-    [vpd, apar, ca, g0p, a_1, d_0, fw] = map(_check_default_parameter_size,
-                                             [vpd, apar, ca, g0p, a_1, d_0, fw],
-                                             7 * [t_a_k])
+    [vpd, apar, ca, fw] = map(_check_default_parameter_size,
+                                             [vpd, apar, ca, fw],
+                                             4 * [t_a_k])
+    gs_kw = {k: _check_default_parameter_size(v, t_a_k)
+             for k, v in gs_kw.items()}
 
     vc_max, j_max, rd, kc, ko, tes_star, tpu = get_photosynthesis_params(t_a_k,
                                                                          c_kc=c_kc,
@@ -167,9 +171,8 @@ def gpp_leaf_no_gs(t_a_k,
                                                  j_i,
                                                  tes_star,
                                                  rd,
-                                                 g0p,
-                                                 a_1,
-                                                 d_0,
+                                                 gs_model,
+                                                 gs_kw,
                                                  oi=OI,
                                                  fw=fw)
 
@@ -185,9 +188,8 @@ def gs_solver_leaf(vpd,
                    j_i,
                    tes_star,
                    rd,
-                   g0p,
-                   a_1,
-                   d_0,
+                   gs_model,
+                   gs_kw,
                    oi=OI,
                    fw=1):
     """Function to compute net assimilation and photosynthesis at potential
@@ -245,8 +247,14 @@ def gs_solver_leaf(vpd,
     tes = compensation_point(tes_star, vc_max, rd, kc, ko, oi=oi)
     # First guess of canopy assimilation and canopy cod
     assim, temp_limited = calc_assim(ci, vc_max, kc, ko, j_i, tes_star, rd, oi=oi)
-    gst = gs_ball_berry_leuning(assim, ca, vpd, tes=tes, g0p=g0p, a_1=a_1, d_0=d_0, fw=fw)
-    gst = np.maximum(gst, g0p)
+    if gs_model == LEUNING:
+        model = gs_ball_berry_leuning
+        gs_kw["tes"] = compensation_point(
+            tes_star, vc_max, rd, kc, ko, oi=oi)
+    elif gs_model == MEDLYN:
+        model = gs_optimal_medlyn
+    gst = model(assim, ca, vpd, fw=fw, **gs_kw)
+    gst = np.maximum(gst, gs_kw["g0p"])
     # Convert H2O conductance to CO2
     gst /= GV_GC_RATIO
     assim_old = assim.copy()
@@ -257,10 +265,11 @@ def gs_solver_leaf(vpd,
     while np.any(i) and n_iterations <= N_ITERATIONS:
         assim[i], temp_limited[i] = calc_assim(ci[i], vc_max[i], kc[i], ko[i], j_i[i],
                                                tes_star[i], rd[i], oi=oi)
-        gst[i] = gs_ball_berry_leuning(assim[i], ca[i], vpd[i], tes=tes[i],
-                                       g0p=g0p[i], a_1=a_1[i], d_0=d_0[i], fw=fw[i])
+        gs_kw_reduced = {k: v[i] for k, v in gs_kw.items()}
+        gst[i] = model(
+            assim[i], ca[i], vpd[i], fw=fw[i], **gs_kw_reduced)
 
-        gst[i] = np.maximum(gst[i], g0p[i])
+        gst[i] = np.maximum(gst[i], gs_kw["g0p"][i])
         # Convert H2O conductance to CO2
         gst[i] /= GV_GC_RATIO
         ci[i] = ca[i] - assim[i] / gst[i]
@@ -311,9 +320,9 @@ def gpp_canopy_no_gs(vpd,
                      f_soil=0,
                      kn=0.11,
                      kd_star=1e-6,
-                     g0p=G0P,
-                     a_1=A_GS,
-                     d_0=D_0_GS,
+                     gs_model=LEUNING,
+                     gs_kw={
+                         "g0p": G0P, "a_1": A_GS, "d_0": D_0_GS},
                      fw=1,
                      leaf_type=1):
     """Model of photosynthesis Dewar+Farquhar.
@@ -445,10 +454,11 @@ def gpp_canopy_no_gs(vpd,
     if lai_eff is None:
         lai_eff = lai.copy()
 
-    [t_a_k, press, ca, f_soil, g0p, a_1, d_0, fw] = map(_check_default_parameter_size,
-                                                        [t_a_k, press, ca, f_soil, g0p, a_1, d_0, fw],
-                                                        8 * [vpd])
-
+    [t_a_k, press, ca, f_soil, fw] = map(_check_default_parameter_size,
+                                                        [t_a_k, press, ca, f_soil, fw],
+                                                        5 * [vpd])
+    gs_kw = {k: _check_default_parameter_size(v, t_a_k)
+             for k, v in gs_kw.items()}
     # parameters of Farquar are calculated using functions of temperature
     vc_max, j_max, rd, kc, ko, tes_star, tpu = get_photosynthesis_params(t_a_k,
                                                                          c_kc=c_kc,
@@ -531,9 +541,8 @@ def gpp_canopy_no_gs(vpd,
                                                                                tes_star,
                                                                                rd_shaded,
                                                                                f_soil,
-                                                                               g0p,
-                                                                               a_1,
-                                                                               d_0,
+                                                                               gs_model,
+                                                                               gs_kw,
                                                                                oi=oi,
                                                                                fw=fw,
                                                                                leaf_type=leaf_type)
@@ -550,9 +559,8 @@ def gpp_canopy_no_gs(vpd,
                                                                                tes_star,
                                                                                rd_sunlit,
                                                                                f_soil,
-                                                                               g0p,
-                                                                               a_1,
-                                                                               d_0,
+                                                                               gs_model,
+                                                                               gs_kw,
                                                                                oi=oi,
                                                                                fw=fw,
                                                                                leaf_type=leaf_type)
@@ -579,8 +587,8 @@ def gs_solver_canopy(vpd,
                      tes_star,
                      rd,
                      r_soil,
-                     g0p, a_1,
-                     d_0,
+                     gs_model,
+                     gs_kw,
                      oi=OI,
                      fw=1,
                      leaf_type=1):
@@ -600,9 +608,6 @@ def gs_solver_canopy(vpd,
     tes_star
     rd
     r_soil
-    g0p
-    a_1
-    d_0
     oi
     fw
     leaf_type : int or array_like
@@ -614,14 +619,19 @@ def gs_solver_canopy(vpd,
 
     """
     # Initiate with ci = ca
-    g0_c = lai * g0p * leaf_type
+    gs_kw = gs_kw.copy()
+    g0_c = lai * gs_kw.pop("g0p") * leaf_type
     ci = np.full_like(vpd, ca)
-
+    if gs_model == LEUNING:
+        model = gs_ball_berry_leuning
+        gs_kw["tes"] = compensation_point(tes_star, vc_max, rd, kc, ko, oi=oi)
+    elif gs_model == MEDLYN:
+        model = gs_optimal_medlyn
     # Compensation point
     tes = compensation_point(tes_star, vc_max, rd, kc, ko, oi=oi)
     # First guess of canopy assimilation and canopy cod
     assim, temp_limited = calc_assim(ci, vc_max, kc, ko, j_c, tes_star, rd, oi=oi)
-    gs = gs_ball_berry_leuning(assim, ca, vpd, tes=tes, g0p=g0_c, a_1=a_1, d_0=d_0, fw=fw)
+    gs = model(assim, ca, vpd, fw=fw, **gs_kw)
     gs = np.maximum(gs, g0_c)
     # Convert H2O conductance to CO2
     gs /= GV_GC_RATIO
@@ -636,8 +646,9 @@ def gs_solver_canopy(vpd,
                                                        kc[i], ko[i], j_c[i], tes_star[i],
                                                        rd[i], r_soil[i], oi=oi)
         cv = calc_cv(ci[i], ca[i], r_c, r_a[i], r_soil[i])
-        gs[i] = gs_ball_berry_leuning(assim[i], cv, vpd[i], tes=tes[i],
-                                      g0p=g0_c[i], a_1=a_1[i], d_0=d_0[i], fw=fw[i])
+        gs_kw_reduced = {k: v[i] for k, v in gs_kw.items()}
+        gs[i] = model(
+            assim[i], cv, vpd[i], g0p=g0_c[i], fw=fw[i], **gs_kw_reduced)
 
         gs[i] = np.maximum(gs[i], g0_c[i])
         # Convert H2O conductance to CO2
@@ -1475,7 +1486,18 @@ def canopy_integral(lai, k):
     return integral
 
 
-def assim_tuzet(r_c, r_a, ca, vc_max, kc, ko, j_i, tes_star, rd, f_soil=0, tpu=np.nan, oi=OI):
+def assim_tuzet(r_c,
+                r_a,
+                ca,
+                vc_max,
+                kc,
+                ko,
+                j_i,
+                tes_star,
+                rd,
+                f_soil=0,
+                tpu=np.nan,
+                oi=OI):
     """Function to compute net assimilation and photosynthesis given canopy resistances
      without taking into account the stomatal conductance reduction
     associated with the leaf water potential
@@ -1700,7 +1722,17 @@ def temperature_inhibition(temp, delta_hd, delta_s, t_ref=298.15):
     return f_d
 
 
-def gs_solver(vpd, ca, vc_max, kc, ko, j_i, tes_star, rd, g0p, a_1, d_0, oi=OI):
+def gs_solver(vpd,
+              ca,
+              vc_max,
+              kc,
+              ko,
+              j_i,
+              tes_star,
+              rd,
+              gs_model,
+              gs_kw,
+              oi=OI):
     """Function to compute net assimilation and photosynthesis at potential
     values,i.e. without taking into account the stomatal conductance reduction
     associated with the leaf water potential
@@ -1753,8 +1785,13 @@ def gs_solver(vpd, ca, vc_max, kc, ko, j_i, tes_star, rd, g0p, a_1, d_0, oi=OI):
     [ca, vc_max, j_i, tes_star] = map(_check_default_parameter_size,
                                       [ca, vc_max, j_i, tes_star], 4 * [vpd])
 
-    # Compensation point
-    tes = compensation_point(tes_star, vc_max, rd, kc, ko, oi=oi)
+    if gs_model == LEUNING:
+        model = gs_ball_berry_leuning
+        # Compensation point
+        gs_kw["tes"] = compensation_point(tes_star, vc_max, rd, kc, ko, oi=oi)
+    elif gs_model == MEDLYN:
+        model = gs_optimal_medlyn
+
 
     # parameters for temp limitation (Eq. A1 in [Leuning_1995]_)
     bb_t = kc * (1. + oi / ko)
@@ -1777,9 +1814,8 @@ def gs_solver(vpd, ca, vc_max, kc, ko, j_i, tes_star, rd, g0p, a_1, d_0, oi=OI):
         # RuBP regeneration-limited carboxylation rate
         rad = ~temp
         w[rad] = w_func(ci[rad], tes_star[rad], j_i[rad], bb_r[rad], 4.)
-
-        gs, assim = gs_leuning(rd, w, ca, ci, g0p, upper_lim=0.8)
-        gs2 = gs_ball_berry_leuning(assim, ca, vpd, tes=tes, g0p=g0p, a_1=a_1, d_0=d_0)
+        gs, assim = gs_leuning(rd, w, ca, ci, gs_kw["g0p"], upper_lim=0.8)
+        gs2 = model(assim, ca, vpd, **gs_kw)
         gs2 /= GV_GC_RATIO
         diff = gs - gs2
         abs_diff = np.abs(diff)
@@ -1802,9 +1838,8 @@ def gs_solver(vpd, ca, vc_max, kc, ko, j_i, tes_star, rd, g0p, a_1, d_0, oi=OI):
         # RuBP regeneration-limited carboxylation rate
         rad = ~temp
         w[rad] = w_func(ci[rad], tes_star[rad], j_i[rad], bb_r[rad], 4.)
-
-        gs, assim = gs_leuning(rd, w, ca, ci, g0p, upper_lim=0.8)
-        gs2 = gs_ball_berry_leuning(assim, ca, vpd, tes=tes, g0p=g0p, a_1=a_1, d_0=d_0)
+        gs, assim = gs_leuning(rd, w, ca, ci, gs_kw["g0p"], upper_lim=0.8)
+        gs2 = model(assim, ca, vpd, **gs_kw)
         gs2 /= GV_GC_RATIO
         diff = gs - gs2
         abs_diff = np.abs(diff)
@@ -1824,7 +1859,7 @@ def gs_solver(vpd, ca, vc_max, kc, ko, j_i, tes_star, rd, g0p, a_1, d_0, oi=OI):
     # RuBP regeneration-limited carboxylation rate
     rad = ~temp
     w[rad] = w_func(ci_sol[rad], tes_star[rad], j_i[rad], bb_r[rad], 4.)
-    gs, assim = gs_leuning(rd, w, ca, ci_sol, g0p, upper_lim=0.8)
+    gs, assim = gs_leuning(rd, w, ca, ci_sol, gs_kw["g0p"], upper_lim=0.8)
     return gs, assim, ci_sol
 
 
@@ -1902,7 +1937,12 @@ def gs_ball_berry_leuning(assim,
     return gs
 
 
-def gs_optimal_medlyn(assim, ca, vpd, g_1=41.6, g_0=0):
+def gs_optimal_medlyn(assim,
+                      ca,
+                      vpd,
+                      g_1=13.15,
+                      g0p=0.01,
+                      fw=1):
     """
     Parameters
     ----------
@@ -1915,13 +1955,13 @@ def gs_optimal_medlyn(assim, ca, vpd, g_1=41.6, g_0=0):
     g_1 : float
         slope parameter (mb**0.5), is inversely proportional to the square root of
         the carbon cost per unit water used by the plant
-    g_0 : float
-        Minimum or cuticular conductance at night (mmol m-2 s-1)
+    g0p : float
+        Minimum or cuticular conductance at night (mmol H2O m-2 s-1)
 
     Returns
     -------
     gs : float or array_like
-        CO2 Stomatal conductance (mol/m2 s)
+        H2O Stomatal conductance (mol/m2 s)
 
     References
     ----------
@@ -1931,8 +1971,8 @@ def gs_optimal_medlyn(assim, ca, vpd, g_1=41.6, g_0=0):
         https://doi.org/10.1111/j.1365-3040.1995.tb00370.x
     """
     # Eq. 11 in [Medlyn2011]_
-    gs = (1. + g_1 / np.sqrt(vpd)) * assim / ca
-    gs = np.maximum(g_0, gs)
+    gs = g0p + GV_GC_RATIO * fw * (1. + g_1 / np.sqrt(vpd)) * assim / ca
+    gs = np.maximum(g0p, gs)
     return gs
 
 
