@@ -355,7 +355,7 @@ def calc_L_n_Campbell(T_C, T_S, L_dn, lai, emisVeg, emisGrd, x_LAD=1):
 
     # calculate net longwave radiation divergence of the soil
     L_nS = emisGrd * taudl * L_dn + emisGrd * (1.0 - taudl) * L_C - L_S
-    L_nC = (1 - albl) * (1.0 - taudl) * (L_dn + L_S) - 2.0 * (1.0 - taudl) * L_C
+    L_nC = emisVeg * (1.0 - taudl) * (L_dn + L_S) - 2.0 * (1.0 - taudl) * L_C
     L_nC[np.isnan(L_nC)] = 0
     L_nS[np.isnan(L_nS)] = 0
     return np.asarray(L_nC), np.asarray(L_nS)
