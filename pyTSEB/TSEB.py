@@ -141,7 +141,8 @@ STEP_RSS = 500.
 MAX_RST = 5000.
 RELATIVE_INCREASE = 0.10
 STEP_RST = 10.
-STEP_SEE = 0.05
+STEP_SEE = 0.10
+STEP_STE = 0.05
 # Steps for increasing surface resistance to water transport in TSEB-PM
 MAX_RC = 5000.
 STEP_RC = 5.
@@ -4721,7 +4722,7 @@ def TSEB_SW_2(Tr_K,
         flag[np.logical_and(~L_converged, flag != F_INVALID)] = F_ALL_FLUXES
         LE_S[np.logical_and(~L_converged, flag != F_INVALID)] = -1
 
-        beta_v = np.ones_like(Tr_K) + STEP_SEE
+        beta_v = np.ones_like(Tr_K) + STEP_STE
         see = see_max[:] + STEP_SEE
         r_c_min = pet.bulk_stomatal_resistance(LAI * f_g,
                                                Rst_min,
@@ -4733,7 +4734,7 @@ def TSEB_SW_2(Tr_K,
                                        flag != F_INVALID,
                                        beta_v >= 0))
             see[i] -= STEP_SEE  # Soil is drier and hence we increase soil surface resistance
-            beta_v[i] -= STEP_SEE  # Soil is drier and hence we increase soil surface resistance
+            beta_v[i] -= STEP_STE  # Soil is drier and hence we increase stomatal resistance
             # Ensure that for almost wet soil surface T is also maximum
             # Rst[Rss <= 500] = Rst_min[Rss <= 500]
 
