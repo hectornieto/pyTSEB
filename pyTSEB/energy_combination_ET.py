@@ -44,7 +44,7 @@ def penman_monteith(T_A_K,
                     calcG_params=None,
                     const_L=None,
                     Rst_min=400,
-                    leaf_type=TSEB.res.AMPHISTOMATOUS,
+                    leaf_type=TSEB.res.HYPOSTOMATOUS,
                     f_cd=None,
                     kB=2.3):
     '''Penman Monteith [Allen1998]_ energy combination model.
@@ -300,7 +300,7 @@ def shuttleworth_wallace(T_A_K,
                          calcG_params=None,
                          const_L=None,
                          massman_profile=None,
-                         leaf_type=TSEB.res.AMPHISTOMATOUS,
+                         leaf_type=TSEB.res.HYPOSTOMATOUS,
                          kB=0):
     '''Shuttleworth and Wallace [Shuttleworth1995]_ dual source energy combination model.
     Calculates turbulent fluxes using meteorological and crop data for a
@@ -631,9 +631,8 @@ def shuttleworth_wallace(T_A_K,
             Rn_C[i] = Sn_C[i] + Ln_C[i]
             Rn_S[i] = Sn_S[i] + Ln_S[i]
             Rn[i] = Rn_C[i] + Rn_S[i]
-            # Compute Soil Heat Flux Ratio
+            # Compute Soil Heat Flux
             G[i] = TSEB.calc_G([calcG_params[0], calcG_array], Rn_S, i)
-
             # Eq. 12 in [Shuttleworth1988]_
             PM_C[i] = (delta[i] * (Rn[i] - G[i]) + (
                         rho_cp[i] * vpd[i] - delta[i] * R_x[i] * (Rn_S[i] - G[i])) / (
@@ -1157,7 +1156,7 @@ def le_penman(r_n, g_flux, vpd, r_a, r_r, delta, rho, cp, psicr):
     return le
 
 
-def bulk_stomatal_resistance(LAI, Rst, leaf_type=TSEB.res.AMPHISTOMATOUS):
+def bulk_stomatal_resistance(LAI, Rst, leaf_type=TSEB.res.HYPOSTOMATOUS):
     ''' Calculate the bulk canopy stomatal resistance.
 
     Parameters
@@ -1340,7 +1339,7 @@ def fill_and_update_et(k_cs, et, et_ref, gaps):
     kcs_updated[valid] = et_filled[valid] / et_ref[valid]
     return et_filled, kcs_updated
 
-def leaf_stomatal_resistance(lai, r_c, leaf_type=TSEB.res.AMPHISTOMATOUS):
+def leaf_stomatal_resistance(lai, r_c, leaf_type=TSEB.res.HYPOSTOMATOUS):
     ''' Calculate the bulk canopy stomatal resistance.
 
     Parameters

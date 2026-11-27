@@ -116,7 +116,7 @@ CHOUDHURY_MONTEITH_ALPHA_1988 = 3
 HADHIGHI_AND_OR_2015 = 4
 
 # Soil heat flux formulation constants
-G_CONSTANT = 0
+G_FIXED = 0
 G_RATIO = 1
 G_TIME_DIFF = 2
 G_TIME_DIFF_SIGMOID = 3
@@ -982,7 +982,7 @@ def TSEB_SW(Tr_K,
             calcG_params=None,
             const_L=None,
             massman_profile=None,
-            leaf_type=2,
+            leaf_type=1,
             kB=KB_1_DEFAULT):
     '''Shuttleworth & Wallace TSEB
 
@@ -2746,7 +2746,7 @@ def calc_G(calcG_params, Rn_S, i=None):
 
     if i is None:
         i = np.ones(Rn_S.shape, dtype=bool)
-    if calcG_params[0][0] == G_CONSTANT:
+    if calcG_params[0][0] == G_FIXED:
         G = calcG_params[1][i]
     elif calcG_params[0][0] == G_RATIO:
         G = calc_G_ratio(Rn_S[i], calcG_params[1][i])
@@ -4442,7 +4442,7 @@ def TSEB_SW_2(Tr_K,
             calcG_params=None,
             const_L=None,
             massman_profile=None,
-            leaf_type=2,
+            leaf_type=1,
             kB=KB_1_DEFAULT):
     '''Shuttleworth & Wallace TSEB
 
