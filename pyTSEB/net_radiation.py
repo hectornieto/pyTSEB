@@ -338,26 +338,25 @@ def calc_L_n_Campbell(T_C, T_S, L_dn, lai, emisVeg, emisGrd, x_LAD=1):
         partial canopy cover, Agricultural and Forest Meteorology, Volume 94, Issue 1,
         Pages 13-29, http://dx.doi.org/10.1016/S0168-1923(99)00005-2.
     '''
-
-    # calculate long wave emissions from canopy, soil and sky
-    L_C = emisVeg * met.calc_stephan_boltzmann(T_C)
-    L_C[np.isnan(L_C)] = 0
+    lai, emisVeg, emisGrd = map(np.asarray, (lai, emisVeg, emisGrd))
+    zeros = np.zeros_like(lai)
+    # Canopy-only optical properties: black soil underneath
+    _, rho_c, _, tau_c = calc_spectra_Cambpell(
+        lai, zeros, 1.0 - emisVeg, zeros, zeros,
+        x_lad=x_LAD, lai_eff=None)
+    emiss_c = 1.0 - rho_c - tau_c  # = canopy emissivity (Kirchhoff)
+    rho_g = 1.0 - emisGrd
+    L_Cf = emiss_c * met.calc_stephan_boltzmann(T_C)  # per face
     L_S = emisGrd * met.calc_stephan_boltzmann(T_S)
-    L_S[np.isnan(L_S)] = 0
-    # Calculate the canopy spectral properties
-    _, albl, _, taudl = calc_spectra_Cambpell(lai,
-                                              np.zeros(emisVeg.shape),
-                                              1.0 - emisVeg,
-                                              np.zeros(emisVeg.shape),
-                                              1.0 - emisGrd,
-                                              x_lad=x_LAD,
-                                              lai_eff=None)
-
-    # calculate net longwave radiation divergence of the soil
-    L_nS = emisGrd * taudl * L_dn + emisGrd * (1.0 - taudl) * L_C - L_S
-    L_nC = emisVeg * (1.0 - taudl) * (L_dn + L_S) - 2.0 * (1.0 - taudl) * L_C
-    L_nC[np.isnan(L_nC)] = 0
-    L_nS[np.isnan(L_nS)] = 0
+    # downward flux just below the canopy, including multiple scattering
+    L_d = (tau_c * L_dn + L_Cf + rho_c * L_S) / (1.0 - rho_c * rho_g)
+    # upward flux just below the canopy
+    L_u = rho_g * L_d + L_S
+    # upward flux just above the canopy
+    L_up = rho_c * L_dn + L_Cf + tau_c * L_u
+    # Net balance
+    L_nS = L_d - L_u
+    L_nC = (L_dn - L_up) + (L_u - L_d)
     return np.asarray(L_nC), np.asarray(L_nS)
 
 
