@@ -839,7 +839,7 @@ def TSEB_PT(Tr_K,
             flag_t = np.zeros(flag.shape) + F_ALL_FLUXES
             flag_t[i], T_S[i] = calc_T_S(Tr_K[i], T_C[i], f_theta[i])
             flag[flag_t == F_INVALID] = F_FAILED_TS
-            LE_S[flag_t == F_INVALID] = 0
+            LE_S[flag_t == F_INVALID] = -1
 
             # Recalculate soil resistance using new soil temperature
             _, _, R_S[i] = calc_resistances(
@@ -2744,7 +2744,6 @@ def calc_F_theta_campbell(theta, F, w_C=1, Omega0=1, x_LAD=1):
 
 
 def calc_G(calcG_params, Rn_S, i=None):
-
     if i is None:
         i = np.ones(Rn_S.shape, dtype=bool)
     if calcG_params[0][0] == G_FIXED:
@@ -2763,7 +2762,7 @@ def calc_G(calcG_params, Rn_S, i=None):
     return np.asarray(G)
 
 
-def calc_G_time_diff(R_n, G_param=[12.0, 0.35, 3.0, 24.0]):
+def calc_G_time_diff(R_n, G_param=[12.0, 0.35, 3.0, 20.5]):
     ''' Estimates Soil Heat Flux as function of time and net radiation.
 
     Parameters
@@ -3822,8 +3821,7 @@ def calc_resistances(res_form, res_types):
             R_S = res.calc_R_S_Haghighi(u, h_C, z_u, rho, c_p,
                                         z0_soil=z0_soil,
                                         f_cover=f_cover,
-                                        w_C=w_C,
-                                        u_star=u_star_soil)
+                                        w_C=w_C)
 
     R_A = np.asarray(np.clip(R_A, R_A_MIN, R_A_MAX))
     R_x = np.asarray(np.clip(R_x, RES_MIN, RES_MAX))
@@ -4168,7 +4166,7 @@ def TSEB_SM(Tr_K,
         loop_duration = current_time - loop_time
         loop_time = current_time
         total_duration = loop_time - start_time
-        loger.debug("Iteration: %d, non-converged pixels: %d, max L diff: %f, total time: %f, loop time: %f" %
+        logger.debug("Iteration: %d, non-converged pixels: %d, max L diff: %f, total time: %f, loop time: %f" %
               (n_iterations, np.sum(~L_converged[i]), L_diff_max, total_duration, loop_duration))
         iterations[np.logical_and(~L_converged, flag != F_INVALID)] = n_iterations
 
