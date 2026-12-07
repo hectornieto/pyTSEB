@@ -57,7 +57,7 @@ Estimation of roughness
 from math import pi
 
 import numpy as np
-from scipy.special import gamma as gamma_func
+from scipy.special import gammaln
 from . import MO_similarity as MO
 from . import meteo_utils as met
 from . import net_radiation as rad
@@ -137,7 +137,7 @@ def calc_roughness(LAI, h_C, w_C=1, landcover=CROP, f_c=None):
     w_C : float, optional
         Canopy width to height ratio.
     landcover : int, optional
-        landcover type, use 11 for crops, 2 for grass, 5 for shrubs,
+        landcover type, use 11 for crops, 10 for grass, 6/7 for shrubs,
         4 for conifer forests and 3 for broadleaved forests.
 
     Returns
@@ -334,123 +334,123 @@ def calc_R_S_Choudhury(u_star, h_C, z_0M, d_0, zm, z0_soil=0.01, alpha_w=2.5):
 
 def calc_R_S_Haghighi(u, h_c, zm, rho, c_p, z0_soil=0.01, f_cover=0, w_C=1,
                       c_d=0.2, a_r=3, a_s=5, k=0.1):
-    """ Aerodynamic resistance at the  soil boundary layer.
+    """ Aerodynamic resistance at the soil boundary layer.
 
-    Estimates the aerodynamic resistance at the  soil boundary layer based on the
-    soil resistance formulation adapted by [Li2019]_.
+    Estimates the aerodynamic resistance at the soil boundary layer based on the
+    viscous sublayer model of [Haghighi2013]_ and [Haghighi2015]_, as adapted
+    to TSEB by [Li2019]_ (their Eqs. 11-23).
 
     Parameters
     ----------
-    u_star : float
-        friction velocity (m s-1).
-    h_C : float
+    u : float or array
+        wind speed at height zm (m s-1).
+    h_c : float or array
         canopy height (m).
-    z_0M : float
-        aerodynamic roughness length for momentum trasport (m).
-    d_0 : float
-        zero-plane displacement height (m).
-    zm : float
-        height on measurement of wind speed (m).
-    z0_soil : float, optional
-        roughness length of the soil layer, use z0_soil=0.01.
-    alpha_k : float, optional
-        Heat diffusion coefficient, default=2.
+    zm : float or array
+        height of wind speed measurement (m).
+    rho : float or array
+        air density (kg m-3).
+    c_p : float or array
+        air heat capacity (J kg-1 K-1).
+    z0_soil : float or array, optional
+        roughness length of the bare soil (m), default 0.01.
+    f_cover : float or array, optional
+        vegetation cover fraction (0 = bare soil). Clipped to [0, 1-1e-6].
+    w_C : float or array, optional
+        canopy width to height ratio (Li et al. 2019 use 1.5).
+    c_d : float, optional
+        drag coefficient of the roughness elements, default 0.2.
+    a_r, a_s, k : float, optional
+        sheltering parameters of [Shao2008]_ (3, 5 and 0.1).
 
     Returns
     -------
-    R_S : float
-        Aerodynamic resistance at the  soil boundary layer (s m-1).
+    R_S : float or array
+        Aerodynamic resistance at the soil boundary layer (s m-1).
+
+    Notes
+    -----
+    * The roughness length of the fully covered surface is taken as z0sc = z0s,
+      as in [Haghighi2015]_ (Eq. 19) and [Li2019]_ (Eq. 20).
+    * g(alpha) (the c4 coefficient of [Haghighi2013]_, Eqs. 17-18) is evaluated
+      as c2 * sqrt(c3) * Gamma(alpha + 3/2) / (Gamma(alpha + 1) * sqrt(alpha + 1)).
+      This is the exact result of the integral in Eq. 14 of [Haghighi2013]_ and
+      it is identical to the product form Pi(2*alpha + 1) of their Eq. 18 at
+      integer alpha. The product form is not valid for non-integer alpha, and
+      the mean shape parameter of Eq. 23 of [Li2019]_ is not an integer.
 
     References
     ----------
-    ..[Li2019] Li, Yan, et al.
-        "Evaluating Soil Resistance Formulations in Thermal?Based
-        Two?Source Energy Balance (TSEB) Model:
+    .. [Li2019] Li, Yan, et al.
+        "Evaluating Soil Resistance Formulations in Thermal-Based
+        Two-Source Energy Balance (TSEB) Model:
         Implications for Heterogeneous Semiarid and Arid Regions."
         Water Resources Research 55.2 (2019): 1059-1078.
         https://doi.org/10.1029/2018WR022981.
-    ..[Haghighi2015] Haghighi, Erfan, and Dani Or.
+    .. [Haghighi2015] Haghighi, Erfan, and Dani Or.
         "Interactions of bluff-body obstacles with turbulent airflows affecting
         evaporative fluxes from porous surfaces."
         Journal of Hydrology 530 (2015): 103-116.
         https://doi.org/10.1016/j.jhydrol.2015.09.048
-    ..[Haghighi2013] Haghighi, E., and Dani Or.
+    .. [Haghighi2013] Haghighi, E., and Dani Or.
         "Evaporation from porous surfaces into turbulent airflows:
         Coupling eddy characteristics with pore scale vapor diffusion."
         Water Resources Research 49.12 (2013): 8432-8442.
         https://doi.org/10.1002/2012WR013324.
-
-
-% -------------------------------------------------------------------------
-%  Inputs   |              Description
-% -------------------------------------------------------------------------
-% ps        | mean particle size of soil        [m]
-% n         | soil pore size distribution index [-]
-% phi       | porosity                          [-]
-% theta     | soil water content                [m3 m-3]
-% theta_res | residual water content            [m3 m-3]
-% z_w       | measurement height                [m]
-% U         | wind velocity                     [m s-1]
-% eta       | vegetation cover fraction         [-]      =0 for bare soil
-% h         | (cylindrical) vegettaion height   [m]      =0 for bare soil
-% d         | (cylindrical) vegetation diameter [m]      =0 for bare soil
-% -------------------------------------------------------------------------
-
+    .. [Shao2008] Shao, Y., and Yang, Y. (2008). A theory for drag partition
+        over rough surfaces. Journal of Geophysical Research, 113, F02S05.
     """
-    def calc_prod_alpha(alpha, n):
-        out = 1.0
-        for i in range(n + 1):
-            out = out * (2 * (alpha - i) + 1)
-        return out
 
-    def calc_prod_alpha_array(alpha_array):
-        out_array = np.ones(alpha_array.shape)
-        n_array = np.floor(alpha_array).astype(int)
-        ns = np.unique(n_array)
-        for n in ns:
-            index = n_array == n
-            out_array[index] = calc_prod_alpha(alpha_array[index], n)
-        return out_array
-
-
-    # Define constanst
-    nu = 15.11e-6   # [m2 s-1]    kinmeatic visocosity of air
-    k_a = 0.024    # [W m-1 K-1] thermal conductivity of air
+    # Define constants
+    nu = 15.11e-6   # [m2 s-1]    kinematic viscosity of air
+    k_a = 0.024     # [W m-1 K-1] thermal conductivity of air
     c_2 = 2.2
     c_3 = 112.
-    g_alpha = 21.7
-    u, h_c, zm, z0_soil, f_cover, w_C = map(np.asarray, (u, h_c, zm, z0_soil, f_cover, w_C))
 
-    width = h_c * w_C
-    a_veg = (np.pi / 4) * width**2
-    lambda_ = width * h_c * f_cover / a_veg
+    # Broadcast and take float copies, so the caller's arrays are never modified
+    u, h_c, zm, z0_soil, f_cover, w_C = [
+        np.array(x, dtype=float) for x in
+        np.broadcast_arrays(u, h_c, zm, z0_soil, f_cover, w_C)]
 
-    h_c[f_cover == 0] = 0
-    lambda_[f_cover == 0] = 0
+    f_cover = np.clip(f_cover, 0., 1. - 1e-6)
+    veg = f_cover > 0
 
-    z_0sc = z0_soil * (1 + f_cover * ((zm - h_c) / zm - 1))
+    # Roughness density (frontal area index) of cylindrical elements,
+    # lambda = 4 * eta * h / (pi * d) [Haghighi2015, Eqs. 14 and 16]
+    # with d = h_c * w_C. It does not depend on h_c, which avoids 0/0.
+    lambda_ = np.where(veg, 4. * f_cover / (np.pi * w_C), 0.)
+    h_c = np.where(veg, h_c, 0.)
+
+    z_0sc = z0_soil  # roughness of the fully covered surface ~ z0s
     f_r = np.exp(-a_r * lambda_ / (1. - f_cover)**k)
     f_s = np.exp(-a_s * lambda_ / (1. - f_cover)**k)
     c_sgc = KARMAN**2 * (np.log((zm - h_c) / z_0sc))**-2
     c_sg = KARMAN**2 * (np.log(zm / z0_soil))**-2
     f_v = 1. + f_cover * (c_sgc / c_sg - 1.)
-    beta = (c_d / KARMAN ** 2) * ((np.log(h_c / z0_soil) - 1)**2 + 1)
+
+    # Drag of the roughness elements. For bare soil (h_c = 0) log(h_c / z0) is
+    # undefined, but lambda_ = 0 there, so the element drag term is zero.
+    h_safe = np.where(h_c > 0, h_c, z0_soil)
+    beta = np.where(h_c > 0,
+                    (c_d / KARMAN**2) * ((np.log(h_safe / z0_soil) - 1)**2 + 1),
+                    0.)
     c_rg = beta * c_sg
 
-    alpha_mean = (0.3 / np.sqrt(f_r * lambda_ * (1. - f_cover) * c_rg
-                               + (f_s * (1. - f_cover) + f_v * f_cover) * c_sg)) - 1
-    u_star = (u * np.sqrt(f_r * lambda_ * (1. - f_cover) * c_rg
-              + (f_s * (1 - f_cover) + f_v * f_cover) * c_sg))
+    drag = (f_r * lambda_ * (1. - f_cover) * c_rg
+            + (f_s * (1. - f_cover) + f_v * f_cover) * c_sg)
+    alpha_mean = 0.3 / np.sqrt(drag) - 1
+    u_star = u * np.sqrt(drag)
 
-    prod_alpha = calc_prod_alpha_array(alpha_mean)
-    g_alpha = c_2 * np.sqrt(c_3 * np.pi) / (gamma_func(alpha_mean + 1)
-                                            * 2**(alpha_mean + 1)
-                                            * np.sqrt(alpha_mean + 1))
-    g_alpha[alpha_mean > 0] = g_alpha[alpha_mean > 0] * prod_alpha[alpha_mean > 0]
+    # Dimensionless viscous sublayer thickness coefficient g(alpha), 20.6-22.8
+    g_alpha = (c_2 * np.sqrt(c_3)
+               * np.exp(gammaln(alpha_mean + 1.5) - gammaln(alpha_mean + 1.))
+               / np.sqrt(alpha_mean + 1.))
+
     delta = g_alpha * nu / u_star
     r_s = rho * c_p * delta / k_a
 
     return np.asarray(r_s)
+
     
 
 def calc_R_S_McNaughton(u_friction):
@@ -530,119 +530,146 @@ def calc_R_S_Kustas(u_S, deltaT, params=None):
 
 
 def calc_r_ss_Haghighi(u, h_c, zm, rho, c_p, z0_soil=0.01, f_cover=0, w_c=1,
-                      theta=0.4, theta_res=0.1, phi=2.0, ps=0.001, n=0.5):
-    """ Aerodynamic resistance at the  soil boundary layer.
+                       theta=0.4, theta_res=0.1, phi=0.45, ps=0.001, n=1.5,
+                       T_k=None):
+    """ Soil surface resistance to evaporation.
 
-    Estimates the aerodynamic resistance at the  soil boundary layer based on the
-    soil resistance formulation adapted by [Li2019]_.
+    Resistance to water vapour transport from the soil, based on the
+    diffusion-turbulence model of [Haghighi2013]_ (Eq. 19) with the effect of
+    roughness elements on the friction velocity of [Haghighi2015]_ (Eqs. 15-20),
+    plus a term for the liquid water supply to the surface.
 
     Parameters
     ----------
-    u_star : float
-        friction velocity (m s-1).
-    h_C : float
+    u : float or array
+        wind speed at height zm (m s-1).
+    h_c : float or array
         canopy height (m).
-    z_0M : float
-        aerodynamic roughness length for momentum trasport (m).
-    d_0 : float
-        zero-plane displacement height (m).
-    zm : float
-        height on measurement of wind speed (m).
-    z0_soil : float, optional
-        roughness length of the soil layer, use z0_soil=0.01.
-    alpha_k : float, optional
-        Heat diffusion coefficient, default=2.
+    zm : float or array
+        height of wind speed measurement (m).
+    rho, c_p : float or array
+        air density and heat capacity. Not used any more (see Notes), they are
+        kept so existing calls do not break.
+    z0_soil : float or array, optional
+        roughness length of the bare soil (m), default 0.01.
+    f_cover : float or array, optional
+        vegetation cover fraction (0 = bare soil). Clipped to [0, 1-1e-6].
+    w_c : float or array, optional
+        canopy width to height ratio.
+    theta : float or array, optional
+        volumetric soil water content of the surface layer (m3 m-3).
+    theta_res : float or array, optional
+        residual water content (m3 m-3).
+    phi : float or array, optional
+        porosity / saturated water content (m3 m-3), must be <= 1.
+    ps : float or array, optional
+        mean particle size of the soil (m). The effective pore radius is taken
+        as ps / 3 ([Haghighi2013]_, section 3.3).
+    n : float or array, optional
+        van Genuchten pore size distribution index (> 1).
+    T_k : float or array, optional
+        air temperature (K). If given, the vapour diffusivity and the kinematic
+        viscosity are computed from [Haghighi2013]_ Eqs. 20-21. Otherwise the
+        constants D = 2.82e-5 and nu = 15.11e-6 m2 s-1 are used.
 
     Returns
     -------
-    R_S : float
-        Aerodynamic resistance at the  soil boundary layer (s m-1).
+    r_ss : float or array
+        Soil surface resistance to water vapour transport (s m-1).
+
+    Notes
+    -----
+    * The vapour term is (delta + P*f(theta_surf)) / D, the inverse of the
+      transfer coefficient in Eq. 19 of [Haghighi2013]_, and is already a
+      resistance in s m-1. The earlier version multiplied the whole expression
+      by rho * c_p / lambda_e (units kg m-3 K-1), which is not a unit
+      conversion and made r_ss about three orders of magnitude too small.
+    * P*f(theta_surf) = (ps/3) / sqrt(pi*theta_surf) * (sqrt(pi/(4*theta_surf)) - 1)
+      is Eq. 10 of [Haghighi2013]_ with P = r*sqrt(pi) and r = ps/3. theta_surf
+      is limited to (0, pi/4], the range of validity of Eq. 10.
+    * The roughness of the fully covered surface is taken as z0sc = z0s
+      ([Haghighi2015]_ Eq. 19). The drag ratio gamma = C_rg / C_sg is a constant
+      150 (range 90-200 according to [Haghighi2015]_).
+    * The liquid supply term 1.73e-5 / k_eff, k_sat = 0.0077 * n**7.35 (m d-1)
+      and the factor 4 in k_eff are kept from the previous version. They are
+      not in the project papers and have not been checked.
 
     References
     ----------
-    ..[Li2019] Li, Yan, et al.
-        "Evaluating Soil Resistance Formulations in Thermal?Based
-        Two?Source Energy Balance (TSEB) Model:
-        Implications for Heterogeneous Semiarid and Arid Regions."
-        Water Resources Research 55.2 (2019): 1059-1078.
-        https://doi.org/10.1029/2018WR022981.
-    ..[Haghighi2015] Haghighi, Erfan, and Dani Or.
+    .. [Haghighi2015] Haghighi, Erfan, and Dani Or.
         "Interactions of bluff-body obstacles with turbulent airflows affecting
         evaporative fluxes from porous surfaces."
         Journal of Hydrology 530 (2015): 103-116.
         https://doi.org/10.1016/j.jhydrol.2015.09.048
-    ..[Haghighi2013] Haghighi, E., and Dani Or.
+    .. [Haghighi2013] Haghighi, E., and Dani Or.
         "Evaporation from porous surfaces into turbulent airflows:
         Coupling eddy characteristics with pore scale vapor diffusion."
         Water Resources Research 49.12 (2013): 8432-8442.
         https://doi.org/10.1002/2012WR013324.
-
-
-% -------------------------------------------------------------------------
-%  Inputs   |              Description
-% -------------------------------------------------------------------------
-% ps        | mean particle size of soil        [m]
-% n         | soil pore size distribution index [-]
-% phi       | porosity                          [-]
-% theta     | soil water content                [m3 m-3]
-% theta_res | residual water content            [m3 m-3]
-% z_w       | measurement height                [m]
-% U         | wind velocity                     [m s-1]
-% eta       | vegetation cover fraction         [-]      =0 for bare soil
-% h         | (cylindrical) vegettaion height   [m]      =0 for bare soil
-% d         | (cylindrical) vegetation diameter [m]      =0 for bare soil
-% -------------------------------------------------------------------------
-
     """
 
-    # Define constanst
-    diff_w = 0.282e-4   # [m2 s-1]    water vapor diffusion coefficient in air
-    nu = 15.11e-6   # [m2 s-1]    kinmeatic visocosity of air
-    lambda_e = 2450e3   # [J/kg]      Latent heat of vaporization
-
-    # ..[Haghighi2015]
-    a_r = 3.
+    # Constants
+    a_r = 3.        # [Shao and Yang 2008]
     a_s = 5.
     k = 0.1
-    gamma = 150.
-    f_alpha = 22.  # [Haghighi2013]_
+    gamma = 150.    # C_rg / C_sg, 90-200 [Haghighi2015]
+    f_alpha = 22.   # g(alpha), 20.6-22.8 [Haghighi2013]
+    eps = 1e-6
 
-    u, h_c, zm, z0_soil, f_cover, w_c, theta, theta_res, phi, ps, n = map(
-        np.asarray, (u, h_c, zm, z0_soil, f_cover, w_c, theta, theta_res, phi, ps, n))
+    # Broadcast and take float copies, so the caller's arrays are never modified
+    (u, h_c, zm, z0_soil, f_cover, w_c, theta, theta_res, phi, ps, n) = [
+        np.array(x, dtype=float) for x in np.broadcast_arrays(
+            u, h_c, zm, z0_soil, f_cover, w_c, theta, theta_res, phi, ps, n)]
 
-    f_theta = ((1. / np.sqrt(np.pi * (theta - theta_res)))
-               * (np.sqrt(np.pi / (4 * (theta - theta_res))) - 1))
+    if np.any(n <= 1.):
+        raise ValueError("n must be > 1 (van Genuchten, m = 1 - 1/n)")
+    if np.any(phi <= theta_res):
+        raise ValueError("phi must be larger than theta_res")
 
-    theta = (theta - theta_res) / (phi - theta_res)
-    del theta_res, phi
+    if T_k is None:
+        diff_w = 2.82e-5    # [m2 s-1] water vapour diffusivity in air
+        nu = 15.11e-6       # [m2 s-1] kinematic viscosity of air
+    else:
+        T_k = np.asarray(T_k, dtype=float)
+        diff_w = 1.49e-7 * T_k - 1.96e-5    # [Haghighi2013] Eq. 20
+        nu = 9e-8 * T_k - 1.13e-5           # [Haghighi2013] Eq. 21
 
+    # Pore-scale diffusion resistance, P * f(theta_surf), Eq. 10 [Haghighi2013]
+    theta_surf = np.clip(theta - theta_res, eps, np.pi / 4.)
+    p_f_theta = ((ps / 3.) / np.sqrt(np.pi * theta_surf)
+                 * (np.sqrt(np.pi / (4. * theta_surf)) - 1.))
+
+    # Effective hydraulic conductivity (van Genuchten - Mualem)
+    s_rel = np.clip((theta - theta_res) / (phi - theta_res), 0., 1.)
     k_sat = (0.0077 * n**7.35) / (24. * 3600.)  # [m s-1]
     m = 1. - 1. / n
-    k_eff = (4 * k_sat * np.sqrt(theta)
-             * (1 - (1 - theta**(1 / m))**m)**2)  # [Haghighi2013]_
-    del k_sat, m, n
+    k_eff = (4. * k_sat * np.sqrt(s_rel)
+             * (1. - (1. - s_rel**(1. / m))**m)**2)
 
-    width = h_c * w_c
-    a_veg = (np.pi / 4) * width**2
-    lambda_ = width * h_c * f_cover / a_veg
+    # Friction velocity over the rough surface [Haghighi2015] Eq. 15
+    f_cover = np.clip(f_cover, 0., 1. - eps)
+    veg = f_cover > 0
+    lambda_ = np.where(veg, 4. * f_cover / (np.pi * w_c), 0.)
+    h_c = np.where(veg, h_c, 0.)
 
-    h_c[f_cover == 0] = 0
-    lambda_[f_cover == 0] = 0
-
-    z_0sc = z0_soil * (1 + f_cover * ((zm - h_c) / zm - 1))
+    z_0sc = z0_soil  # roughness of the fully covered surface ~ z0s
     f_r = np.exp(-a_r * lambda_ / (1. - f_cover)**k)
     f_s = np.exp(-a_s * lambda_ / (1. - f_cover)**k)
     c_sgc = KARMAN**2 * (np.log((zm - h_c) / z_0sc))**(-2)
     c_sg = KARMAN**2 * (np.log(zm / z0_soil))**(-2)
-    f_c = 1. + f_cover * (c_sgc / c_sg - 1.)
+    f_v = 1. + f_cover * (c_sgc / c_sg - 1.)
     c_rg = gamma * c_sg
-    u_star = (u * np.sqrt(f_r * lambda_ * (1 - f_cover) * c_rg
-              + (f_s * (1 - f_cover) + f_c * f_cover) * c_sg))
+    u_star = u * np.sqrt(f_r * lambda_ * (1. - f_cover) * c_rg
+                         + (f_s * (1. - f_cover) + f_v * f_cover) * c_sg)
+
+    # Mean viscous sublayer thickness
     delta = f_alpha * nu / u_star
-    r_ss = (rho * c_p * ((delta + (ps / 3) * f_theta) / diff_w + 1.73e-5 / k_eff)
-              / lambda_e)     # [Haghighi2013]_
+
+    with np.errstate(divide='ignore'):
+        r_ss = (delta + p_f_theta) / diff_w + 1.73e-5 / k_eff
 
     return np.asarray(r_ss)
+
 
 def calc_R_x_Choudhury(u_C, F, leaf_width, alpha_w=2.5):
     ''' Estimates aerodynamic resistance at the canopy boundary layer.
@@ -712,7 +739,7 @@ def calc_R_x_McNaughton(F, leaf_width, u_star):
     C_dash = 130.0
     C_dash_F = C_dash / F
     # Eq. 30 in [McNaugthon1995]
-    R_x = C_dash_F * (leaf_width * u_star)**0.5 + 0.36 / u_star
+    R_x = C_dash_F * (leaf_width / u_star)**0.5 + 0.36 / u_star
     return np.asarray(R_x)
 
 
@@ -838,7 +865,7 @@ def calc_stomatal_resistance_TSEB(
     Returns
     -------
     G_s : float
-        effective leaf stomata conductance (m s-1).
+        effective leaf stomata conductance (s m-1).
 
     References
     ----------
@@ -864,7 +891,14 @@ def calc_stomatal_resistance_TSEB(
     e_ac = np.clip(e_ac, 0, e_star)
     # Calculate the boundary layer canopy resisitance to water vapour (Anderson et al. 2000)
     # Invert the SW LE_S equation to calculate the bulk stomatal resistance
-    R_c = np.asarray((rho * Cp * (e_star - e_ac) / (LE_C * psicr)) - R_x)
+    # Boundary layer resistance to water vapour (Lhomme et al. 2012, 2013):
+    # r_a,v = n * r_a,h, with n = 1 for amphistomatous leaves (both sides
+    # transfer vapour) and n = 2 for hypostomatous leaves (one side only).
+    # Since leaf_type is 1 (hypo) or 2 (amphi), n = 2 / leaf_type.
+    n_bl = 2.0 / leaf_type
+    R_xv = n_bl * R_x
+    # Invert the SW LE_C equation to calculate the bulk stomatal resistance
+    R_c = np.asarray((rho * Cp * (e_star - e_ac) / (LE_C * psicr)) - R_xv)
     K_c = np.asarray(f_dry * f_g * leaf_type)
     # Get the mean stomatal resistance (here LAI comes in as stomatal resistances
     # are in parallel: 1/Rc=sum(1/R_st)=LAI/Rst
