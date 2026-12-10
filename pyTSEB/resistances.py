@@ -66,7 +66,6 @@ from . import net_radiation as rad
 # List of constants used in TSEB model and sub-routines
 # ==============================================================================
 # Landcover classes and values come from IGBP Land Cover Type Classification
-WATER = 0
 CONIFER_E = 1
 BROADLEAVED_E = 2
 CONIFER_D = 3
@@ -83,6 +82,7 @@ URBAN = 13
 CROP_MOSAIC = 14
 SNOW = 15
 BARREN = 16
+WATER = 17
 
 # Leaf stomata distribution
 AMPHISTOMATOUS = 2
@@ -1173,3 +1173,8 @@ def see_2_resistance(see, r_0, r_v_min=0):
     return r_v
 
 
+def kB_brutsaert(u_star, z_0m, t_a_k, p_mb=1013.25):
+    """kB^-1 for bluff-rough (bare soil) surfaces, Brutsaert (1982)."""
+    # Roughness Reynolds number
+    re_star = u_star * z_0m / met.kinematic_viscosity(t_a_k, p_mb)
+    return 2.46 * re_star ** 0.25 - np.log(7.4)

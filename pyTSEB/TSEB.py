@@ -128,8 +128,8 @@ F_ZERO_H_C = 2  # Negative canopy sensible heat flux, forced to zero
 F_ZERO_LE_S = 3  # Negative soil evaporation, forced to zero (the PT parameter is reduced in TSEB-PT and DTD)
 F_ZERO_H_S = 4  # Negative soil sensible heat flux, forced to zero
 F_ZERO_LE = 5  # No positive latent fluxes found, G recomputed to close the energy balance (G=Rn-H)
-F_ALL_FLUXES_OS = 10  # All positive fluxes for soil only, produced using one-source energy balance (OSEB) model.
-F_ZERO_LE_OS = 15  # No positive latent fluxes found using OSEB, G recomputed to close the energy balance (G=Rn-H)
+F_ALL_FLUXES_OS = 0  # All positive fluxes for soil only, produced using one-source energy balance (OSEB) model.
+F_ZERO_LE_OS = 5  # No positive latent fluxes found using OSEB, G recomputed to close the energy balance (G=Rn-H)
 F_FAILED_TC = 253  # Arithmetic error when computing canopy tempeerature for LST and TS
 F_FAILED_TS = 254  # Arithmetic error when computing soil tempeerature for LST and TC
 F_INVALID = 255  # Arithmetic error. BAD data, it should be discarded
@@ -146,6 +146,13 @@ STEP_STE = 0.05
 # Steps for increasing surface resistance to water transport in TSEB-PM
 MAX_RC = 5000.
 STEP_RC = 5.
+
+# absolute convergence threshold for kB^-1 (dimensionless)
+KB_THRES = 0.01
+# max outer iterations on kB^-1
+KB_ITERATIONS = 10
+KB_1_SOIL = 2.3
+
 
 def TSEB_2T(T_C,
             T_S,
@@ -2493,7 +2500,8 @@ def OSEB(Tr_K,
              0.35],
          const_L=None,
          T0_K=[],
-         kB=KB_1_DEFAULT):
+         kB=KB_1_SOIL,
+         dynamic_kB=False):
     '''Calulates bulk fluxes from a One Source Energy Balance model
 
     Parameters
@@ -2536,7 +2544,12 @@ def OSEB(Tr_K,
         If given it contains radiometric composite temperature (K) at time 0 as
         the first element and air temperature (K) at time 0 as the second element,
         in order to derive differential temperatures like is done in DTD
-
+    kB : float or array
+        kB^-1 parameter. If ``dynamic_kB`` is True it is only the first guess.
+    dynamic_kB : bool
+        If True, kB^-1 is iterated with the bluff-rough formulation of
+        Brutsaert (1982) from the converged friction velocity. Intended for
+        bare soil / very sparse surfaces.
 
     Returns
     -------
@@ -2588,16 +2601,16 @@ def OSEB(Tr_K,
                          calcG_params[1]],
                         [Tr_K] * 12)
     # Create the output variables
-    [flag, Ln, LE, H, G, R_A] = [np.zeros(Tr_K.shape, np.float32) + np.nan for i in range(6)]
+    [Ln, LE, H, G, R_A] = [np.zeros(Tr_K.shape, np.float32) + np.nan for i in range(5)]
+    flag = np.zeros(Tr_K.shape) + F_ALL_FLUXES_OS
 
     # iteration of the Monin-Obukhov length
     if const_L is None:
-        # Initially assume stable atmospheric conditions and set variables for
         L = np.zeros(Tr_K.shape) + np.inf
         max_iterations = ITERATIONS
-    else:  # We force Monin-Obukhov lenght to the provided array/value
+    else:
         L = np.ones(Tr_K.shape) * const_L
-        max_iterations = 1  # No iteration
+        max_iterations = 1
 
     # Check if differential temperatures are to be used
     if len(T0_K) == 2:
@@ -2607,30 +2620,20 @@ def OSEB(Tr_K,
     else:
         differentialT = False
 
-    # Initially assume stable atmospheric conditions and set variables for
-    L_old = np.ones(Tr_K.shape)
     # Calculate the general parameters
     rho = met.calc_rho(p, ea, T_A_K)  # Air density
     c_p = met.calc_c_p(p, ea)  # Heat capacity of air
 
-    # With differential temperatures use Richardson number to approximate L,
-    # same as is done in DTD
     if differentialT:
         if const_L is None:
             Ri = MO.calc_richardson(u, z_u, d_0, Tr_K_0, Tr_K, T_A_K_0, T_A_K)
         else:
             Ri = np.array(L)
-        # Use the approximation Ri ~ (z-d_0)./L from end of section 2.2 from
-        # Norman et. al., 2000 (DTD paper)
         L_from_Ri = (z_u - d_0) / Ri
         u_friction = MO.calc_u_star(u, z_u, L_from_Ri, d_0, z_0M)
     else:
         u_friction = MO.calc_u_star(u, z_u, L, d_0, z_0M)
     u_friction = np.maximum(U_FRICTION_MIN, u_friction)
-    L_old = np.ones(Tr_K.shape)
-    L_diff = np.ones(Tr_K.shape) * float('inf')
-
-    z_0H = res.calc_z_0H(z_0M, kB=kB)
 
     # Calculate Net radiation
     Ln = emis * L_dn - emis * met.calc_stephan_boltzmann(Tr_K)
@@ -2639,62 +2642,78 @@ def OSEB(Tr_K,
     # Compute Soil Heat Flux
     i = np.ones(Rn.shape, dtype=bool)
     G[i] = calc_G([calcG_params[0], calcG_array], Rn, i)
+    G_0 = np.array(G)  # keep the original G, the zero-LE fix below modifies G
 
-    # Loop for estimating atmospheric stability.
-    # Stops when difference in consecutive L and u_friction is below a
-    # given threshold
-    for n_iterations in range(max_iterations):
-        flag = np.zeros(Tr_K.shape) + F_ALL_FLUXES_OS
-        # Stop the iteration if differences are below the threshold
-        if np.all(L_diff < L_thres):
-            break
+    kB = np.full(Tr_K.shape, kB, dtype=float)
+    z_0H = res.calc_z_0H(z_0M, kB=kB)
 
-        # Calculate aerodynamic resistances
-        if differentialT:
-            R_A_params = {"z_T": z_T, "u_friction": u_friction,
-                          "L": L_from_Ri, "d_0": d_0, "z_0H": z_0H}
-        else:
-            R_A_params = {"z_T": z_T, "u_friction": u_friction,
-                          "L": L, "d_0": d_0, "z_0H": z_0H}
-        R_A, _, _ = calc_resistances(KUSTAS_NORMAN_1999, {"R_A": R_A_params})
+    # j: pixels whose fluxes still need to be (re)computed with the current kB
+    j = np.ones(Tr_K.shape, dtype=bool)
+    n_kB = KB_ITERATIONS if dynamic_kB else 1
+    for _ in range(n_kB):
+        # Restart the Monin-Obukhov iteration only for the pixels in j
+        L_converged = ~j
+        L_queue = deque([np.array(L)], 6)
+        G[j] = G_0[j]
+        for n_iterations in range(max_iterations):
+            i = np.logical_and(j, ~L_converged)
+            if not np.any(i):
+                break
+            flag[i] = F_ALL_FLUXES_OS
 
-        # Calculate bulk fluxes assuming that since there is no vegetation,
-        # Tr is the heat source
-        if differentialT:
-            H = rho * c_p * ((Tr_K - Tr_K_0) - (T_A_K - T_A_K_0)) / R_A
-        else:
-            H = rho * c_p * (Tr_K - T_A_K) / R_A
-        H = np.asarray(H)
-        LE = np.asarray(Rn - G - H)
+            # Calculate aerodynamic resistances
+            if differentialT:
+                R_A_params = {"z_T": z_T[i], "u_friction": u_friction[i],
+                              "L": L_from_Ri[i], "d_0": d_0[i], "z_0H": z_0H[i]}
+            else:
+                R_A_params = {"z_T": z_T[i], "u_friction": u_friction[i],
+                              "L": L[i], "d_0": d_0[i], "z_0H": z_0H[i]}
+            R_A[i], _, _ = calc_resistances(KUSTAS_NORMAN_1999, {"R_A": R_A_params})
 
-        # Avoid negative ET during daytime and make sure that energy is
-        # conserved
-        flag[LE < 0] = F_ZERO_LE_OS
-        H[LE < 0] = np.minimum(H[LE < 0], Rn[LE < 0] - G[LE < 0])
-        G[LE < 0] = np.maximum(G[LE < 0], Rn[LE < 0] - H[LE < 0])
-        LE[LE < 0] = 0
-        # Check whether fluxes are within the expected range
-        out = np.logical_and(
-            i, check_flux_lims(G, LE, H))
-        flag[out] = F_OUT_LIMS
-        if const_L is None:
-            # Now L can be recalculated and the difference between iterations
-            # derived
-            L = MO.calc_L(u_friction, T_A_K, rho, c_p, H, LE)
-            L_diff = np.fabs(L - L_old) / np.fabs(L_old)
-            L_old = np.array(L)
-            L_old[np.fabs(L_old) == 0] = 1e-36
+            # Bulk fluxes, Tr is the heat source
+            if differentialT:
+                H[i] = rho[i] * c_p[i] * ((Tr_K[i] - Tr_K_0[i])
+                                          - (T_A_K[i] - T_A_K_0[i])) / R_A[i]
+            else:
+                H[i] = rho[i] * c_p[i] * (Tr_K[i] - T_A_K[i]) / R_A[i]
 
-            # Calculate again the friction velocity with the new stability correction
-            # and derive the change between iterations
+            G[i] = G_0[i]
+            LE[i] = Rn[i] - G[i] - H[i]
+            # Avoid negative ET during daytime and make sure that energy is conserved
+            zero_LE = np.logical_and(i, LE < 0)
+            flag[zero_LE] = F_ZERO_LE_OS
+            H[zero_LE] = np.minimum(H[zero_LE], Rn[zero_LE] - G[zero_LE])
+            G[zero_LE] = np.maximum(G[zero_LE], Rn[zero_LE] - H[zero_LE])
+            LE[zero_LE] = 0
+            # Check whether fluxes are within the expected range
+            out = np.logical_and(i, check_flux_lims(G, LE, H))
+            flag[out] = F_OUT_LIMS
+
+            if const_L is not None:
+                break
+            L[i] = MO.calc_L(u_friction[i], T_A_K[i], rho[i], c_p[i], H[i], LE[i])
             if not differentialT:
-                u_friction = MO.calc_u_star(u, z_u, L, d_0, z_0M)
-                u_friction = np.maximum(U_FRICTION_MIN, u_friction)
+                u_friction[i] = MO.calc_u_star(u[i], z_u[i], L[i], d_0[i], z_0M[i])
+                u_friction[i] = np.maximum(U_FRICTION_MIN, u_friction[i])
+
+            _, L_queue, L_converged, L_diff_max = monin_obukhov_convergence(
+                L, L_queue, L_converged, flag)
+
+        if not dynamic_kB:
+            break
+        # Update kB^-1 from the converged u* and flag the pixels that changed
+        kB_new = res.kB_brutsaert(u_friction, z_0M, T_A_K, p)
+        j = np.logical_and(j, np.abs(kB_new - kB) >= KB_THRES)
+        if not np.any(j):
+            break
+        kB[j] = kB_new[j]
+        z_0H[j] = res.calc_z_0H(z_0M[j], kB=kB[j])
 
     flag, Ln, LE, H, G, R_A, u_friction, L, n_iterations = map(
         np.asarray, (flag, Ln, LE, H, G, R_A, u_friction, L, n_iterations))
 
     return flag, Ln, LE, H, G, R_A, u_friction, L, n_iterations
+
 
 
 def calc_F_theta_campbell(theta, F, w_C=1, Omega0=1, x_LAD=1):

@@ -454,3 +454,8 @@ def bowen_ratio_closure(rn, g, h, le, br_range_exclude=[-1.3, -0.7]):
     h_br[valid_br] = rn[valid_br] - g[valid_br] - le_br[valid_br]
     return le_br, h_br
 
+
+def kinematic_viscosity(t_a_k, p_mb=1013.25):
+    """Kinematic viscosity of air (m2 s-1), Massman (1999)-style approximation.
+    """
+    return 1.327e-5 * (1013.25 / p_mb) * (t_a_k / 273.15) ** 1.81
