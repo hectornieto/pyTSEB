@@ -2395,22 +2395,17 @@ def get_photosynthesis_params(t_k,
 
     return vc_max, j_max, rd, kc, ko, tes_star, tpu
 
-
 def electron_transport_rate(apar, j_max, alpha=0.20, theta=0.95):
-    """Electron transport rate (micromol m-2 s-1). Uses the non-rectangular
-    hyperbola if theta is given, otherwise [vonCaemerer_1981]_."""
-    if theta:
-        j = j_hyperbolic(apar, j_max, alpha=alpha, theta=theta)
-    else:
-        j = j_voncaemmerer(apar, j_max, alpha=alpha)
+    if theta is None:
+        return j_voncaemmerer(apar, j_max)
+    return j_hyperbolic(apar, j_max, alpha=alpha, theta=theta)
 
-    return j
 
 def j_hyperbolic(apar, j_max, alpha=0.20, theta=0.95):
     """Compute electron transport rate based on [Farquhar_1984]_ non-rectangular
     hyperbolic function.
 
-    $\theta J^2  - ( \alpha Q + J_{lmax} ) J + \alpha Q J_{lmax} = 0$
+    $\theta J^2 - (\alpha Q + J_{max}) J + \alpha Q J_{max} = 0$
 
     Parameters
     ----------
@@ -2431,7 +2426,7 @@ def j_hyperbolic(apar, j_max, alpha=0.20, theta=0.95):
         Electron transport rate (micromol m-2 s-1)
 
     References
-    ---------.
+    ----------
     .. [Farquhar_1984] Farquhar, G.D. and Wong, S.C.,
         An empirical model of stomatal conductance. (1984)
         Functional Plant Biology, 11(3), pp.191-210.
@@ -2440,17 +2435,20 @@ def j_hyperbolic(apar, j_max, alpha=0.20, theta=0.95):
         photosynthesis model for C3 plants.
         Plant, Cell and Environment (1995) 18, 339-355
         https://doi.org/10.1111/j.1365-3040.1995.tb00370.x
-
     """
-    b = -(alpha * apar + j_max)
+    s = alpha * apar + j_max
     c = alpha * apar * j_max
-    j = (-b - np.sqrt(b ** 2 - 4. * theta * c)) / (2. * theta)
-    return j
+    disc = np.sqrt(np.maximum(s ** 2 - 4. * theta * c, 0.))
+    # numerically stable form of the smaller root (s - disc) / (2 theta)
+    return np.where(s + disc > 0, 2. * c / (s + disc), 0.)
 
-def j_voncaemmerer(apar, j_max, alpha=0.20):
-    """Compute electron transport rate based on [vonCaemerer_1981]_ function.
 
-    $J = \alpha Q J_{max} / (\alpha Q + 2.1 J_{max})$
+def j_voncaemmerer(apar, j_max, alpha=1.0):
+    """Compute electron transport rate based on [vonCaemerer_1981]_ function
+
+    $J = \alpha Q J_{max} / (\alpha Q + 2.1 J_{max})$ [vonCaemmerer_1981]_.
+
+    With alpha=1 (original form) the initial quantum yield is 1/2.1 ~ 0.48.
 
     Parameters
     ----------
@@ -2458,9 +2456,6 @@ def j_voncaemmerer(apar, j_max, alpha=0.20):
         Absorbed photon flux density (micromol m-2 s-1)
     j_max : float or array_like
         Maximum electron transport rate (micromol m-2 s-1)
-    alpha : float or array_like
-        Quantum yield (mol electrons / mol quanta).
-        Default 0.2 from [Leuning1995]_
 
     Returns
     -------
@@ -2468,12 +2463,13 @@ def j_voncaemmerer(apar, j_max, alpha=0.20):
         Electron transport rate (micromol m-2 s-1)
 
     References
-    ---------.
+    ----------
     .. [vonCaemerer_1981] Von Caemmerer, S. V., & Farquhar, G. D.
         Some relationships between the biochemistry of photosynthesis and
         the gas exchange of leaves. .
         Planta (1981), 153(4), 376-387.
         https://doi.org/10.1007/BF00384257
     """
-    j = alpha * apar * j_max / (alpha * apar + 2.1 * j_max)
-    return j
+    return alpha * apar * j_max / (alpha * apar + 2.1 * j_max)
+
+
