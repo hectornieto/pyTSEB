@@ -273,9 +273,9 @@ def calc_sun_angles(lat, lon, stdlon, doy, ftime):
     ----------
     lat : float
         latitude of the site (degrees).
-    long : float
+    lon : float
         longitude of the site (degrees).
-    stdlng : float
+    stdlon : float
         central longitude of the time zone of the site (degrees).
     doy : float
         day of year of measurement (1-366).
@@ -295,8 +295,10 @@ def calc_sun_angles(lat, lon, stdlon, doy, ftime):
 
     # Calculate declination
     declination = 0.409 * np.sin((2.0 * np.pi * doy / 365.0) - 1.39)
-    EOT = (0.258 * np.cos(declination) - 7.416 * np.sin(declination)
-           - 3.648 * np.cos(2.0 * declination) - 9.228 * np.sin(2.0 * declination))
+    # Equation of time (minutes), evaluated at the annual angle
+    day_angle = 2.0 * np.pi * (doy - 1) / 365.0
+    EOT = (0.258 * np.cos(day_angle) - 7.416 * np.sin(day_angle)
+           - 3.648 * np.cos(2.0 * day_angle) - 9.228 * np.sin(2.0 * day_angle))
     LC = (stdlon - lon) / 15.
     time_corr = (-EOT / 60.) + LC
     solar_time = ftime - time_corr
@@ -318,6 +320,8 @@ def calc_sun_angles(lat, lon, stdlon, doy, ftime):
         (np.sin(declination) * np.cos(np.radians(lat))
          - np.cos(np.radians(w)) * np.cos(declination) * np.sin(np.radians(lat)))
         / np.cos(sun_elev))
+    # Safe azimuth at edges
+    cos_phi = np.clip(np.nan_to_num(cos_phi, nan=1.0), -1.0, 1.0)
     saa = np.zeros(sza.shape)
     saa[w <= 0.0] = np.degrees(np.arccos(cos_phi[w <= 0.0]))
     saa[w > 0.0] = 360. - np.degrees(np.arccos(cos_phi[w > 0.0]))
