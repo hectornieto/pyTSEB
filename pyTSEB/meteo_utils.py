@@ -266,6 +266,19 @@ def calc_theta_s(xlat, xlong, stdlng, doy, year, ftime):
     return np.asarray(theta_s)
 
 
+def equation_of_time(doy):
+    """Equation of time (minutes)
+
+    Parameters
+    ----------
+    doy : array_like
+        Day of year (1-366).
+    """
+    day_angle = 2.0 * np.pi * (np.asarray(doy, dtype=float) - 1) / 365.0
+    return (0.258 * np.cos(day_angle) - 7.416 * np.sin(day_angle)
+            - 3.648 * np.cos(2.0 * day_angle) - 9.228 * np.sin(2.0 * day_angle))
+
+
 def calc_sun_angles(lat, lon, stdlon, doy, ftime):
     """Calculates the Sun Zenith and Azimuth Angles (SZA & SAA).
 
@@ -296,9 +309,7 @@ def calc_sun_angles(lat, lon, stdlon, doy, ftime):
     # Calculate declination
     declination = 0.409 * np.sin((2.0 * np.pi * doy / 365.0) - 1.39)
     # Equation of time (minutes), evaluated at the annual angle
-    day_angle = 2.0 * np.pi * (doy - 1) / 365.0
-    EOT = (0.258 * np.cos(day_angle) - 7.416 * np.sin(day_angle)
-           - 3.648 * np.cos(2.0 * day_angle) - 9.228 * np.sin(2.0 * day_angle))
+    EOT = equation_of_time(doy)
     LC = (stdlon - lon) / 15.
     time_corr = (-EOT / 60.) + LC
     solar_time = ftime - time_corr
@@ -321,11 +332,8 @@ def calc_sun_angles(lat, lon, stdlon, doy, ftime):
          - np.cos(np.radians(w)) * np.cos(declination) * np.sin(np.radians(lat)))
         / np.cos(sun_elev))
     # Safe azimuth at edges
-    cos_phi = np.clip(np.nan_to_num(cos_phi, nan=1.0), -1.0, 1.0)
-    saa = np.zeros(sza.shape)
-    saa[w <= 0.0] = np.degrees(np.arccos(cos_phi[w <= 0.0]))
-    saa[w > 0.0] = 360. - np.degrees(np.arccos(cos_phi[w > 0.0]))
-
+    phi = np.degrees(np.arccos(np.clip(cos_phi, -1.0, 1.0)))
+    saa = np.where(w <= 0.0, phi, 360.0 - phi)
     return np.asarray(sza), np.asarray(saa)
 
 
